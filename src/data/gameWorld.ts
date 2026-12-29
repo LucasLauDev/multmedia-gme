@@ -129,7 +129,7 @@ export function evaluateMealDish(foods: FoodItem[], currentFullness: number): Me
     rawWeight += f.effects.weightDelta;
   }
 
-  // Fullness gain scaled realistically for a meal of 2-5 items
+  // Fullness gain scaled realistically for a meal of 2-6 foods, plus optional drinks
   const baseFullnessGain = Math.max(10, Math.min(54, Math.round(totalCalories / 13 + foods.length * 3.5)));
   const newFullness = Math.max(0, Math.min(100, Math.round(currentFullness + baseFullnessGain)));
   const newZone = getFullnessZone(newFullness).zone;

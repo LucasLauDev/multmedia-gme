@@ -230,9 +230,22 @@ export function KidsObesityGame() {
     return () => window.clearInterval(timer);
   }, [loaded, state.character.created, state.activeExercise, state.stats.stamina, editingCharacter, triggerNotice]);
 
+  // Leaving the Exercise page interrupts the current workout.
+  useEffect(() => {
+    if (activePage === 'exercise') return;
+    exerciseTickCount.current = 0;
+    overworkWarnStreak.current = 0;
+    setState((prev) => (prev.activeExercise === 'standing' ? prev : { ...prev, activeExercise: 'standing' }));
+  }, [activePage]);
+
   // Switch page + spoken guidance
   const handleSelectPage = (page: PageId) => {
     playSfx('pop', state.audio);
+    if (activePage === 'exercise' && page !== 'exercise') {
+      exerciseTickCount.current = 0;
+      overworkWarnStreak.current = 0;
+      setState((prev) => (prev.activeExercise === 'standing' ? prev : { ...prev, activeExercise: 'standing' }));
+    }
     setActivePage(page);
     if (page === 'room') narrate('room_welcome');
     else if (page === 'fridge') narrate('fridge_guide');

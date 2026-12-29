@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react';
 import { assetUrl } from '../utils/assetUrl';
 import { FOOD_CATEGORIES, FOODS, type FoodCategoryId, type FoodItem } from '../data/gameAssets';
 import {
-  classifyFoodOnPyramid,
   evaluateMealDish,
   getFullnessZone,
   type MealEvaluation,
 } from '../data/gameWorld';
 import { MinecraftTooltip } from './MinecraftTooltip';
+import { PackedFoodCluster } from './PackedFoodCluster';
 
 interface FridgePanelProps {
   currentFullness: number;
@@ -16,8 +16,37 @@ interface FridgePanelProps {
   onGoHome: () => void;
 }
 
-const MAX_DISH_ITEMS = 5;
+const MAX_DISH_ITEMS = 6;
 const MIN_DISH_ITEMS = 2;
+const PYRAMID_GUIDE_SRC = '/game-assets/references/Food_pyramid.jpeg';
+const PLATE_GUIDE_SRC = '/game-assets/references/Malaysian_Healthy_Plate.jpeg';
+
+type PlateSectionId = 'protein' | 'grains' | 'produce' | 'water' | 'treats';
+
+const SECTION_CAPS: Record<PlateSectionId, number> = {
+  produce: 3,
+  grains: 2,
+  protein: 2,
+  water: 2,
+  treats: 4,
+};
+
+interface DishEntry {
+  food: FoodItem;
+  index: number;
+}
+
+function plateSectionForFood(food: FoodItem): PlateSectionId {
+  if (food.category === 'drinks') return 'water';
+  if (food.category === 'snacks') return 'treats';
+  if (food.category === 'protein') return 'protein';
+  if (food.category === 'grains') return 'grains';
+  return 'produce';
+}
+
+function countsTowardMealLimit(food: FoodItem): boolean {
+  return food.category !== 'drinks';
+}
 
 export function FridgePanel({
   currentFullness,
@@ -27,25 +56,42 @@ export function FridgePanel({
 }: FridgePanelProps) {
   const [activeCat, setActiveCat] = useState<FoodCategoryId>('vegetables');
   const [dish, setDish] = useState<FoodItem[]>([]);
-  const [pyramidZoom, setPyramidZoom] = useState(false);
+  const [guideZoom, setGuideZoom] = useState(false);
   const [lastReport, setLastReport] = useState<{ foods: FoodItem[]; evalResult: MealEvaluation } | null>(null);
   const [hovered, setHovered] = useState<{ food: FoodItem; x: number; y: number } | null>(null);
 
   const visibleFoods = useMemo(() => FOODS.filter((f) => f.category === activeCat), [activeCat]);
 
-  const dishTierCounts = useMemo(() => {
-    const counts = { grains: 0, produce: 0, dairy: 0, protein: 0, sugars: 0 };
-    for (const f of dish) counts[classifyFoodOnPyramid(f)] += 1;
-    return counts;
+  const dishBySection = useMemo(() => {
+    const groups: Record<PlateSectionId, DishEntry[]> = {
+      protein: [],
+      grains: [],
+      produce: [],
+      water: [],
+      treats: [],
+    };
+    dish.forEach((food, index) => {
+      groups[plateSectionForFood(food)].push({ food, index });
+    });
+    return groups;
   }, [dish]);
 
-  const previewEval = useMemo(
-    () => (dish.length >= MIN_DISH_ITEMS ? evaluateMealDish(dish, currentFullness) : null),
-    [dish, currentFullness]
+  const mealFoodCount = useMemo(
+    () => dish.filter(countsTowardMealLimit).length,
+    [dish]
   );
 
+  const previewEval = useMemo(
+    () => (mealFoodCount >= MIN_DISH_ITEMS ? evaluateMealDish(dish, currentFullness) : null),
+    [dish, currentFullness, mealFoodCount]
+  );
+
+  const sectionIsFull = (sectionId: PlateSectionId) =>
+    dishBySection[sectionId].length >= SECTION_CAPS[sectionId];
+
   const addToDish = (food: FoodItem) => {
-    if (dish.length >= MAX_DISH_ITEMS) return;
+    if (countsTowardMealLimit(food) && mealFoodCount >= MAX_DISH_ITEMS) return;
+    if (sectionIsFull(plateSectionForFood(food))) return;
     onAddFoodSfx();
     setDish((prev) => [...prev, food]);
   };
@@ -56,7 +102,7 @@ export function FridgePanel({
   };
 
   const handleEatTogether = () => {
-    if (dish.length < MIN_DISH_ITEMS) return;
+    if (mealFoodCount < MIN_DISH_ITEMS) return;
     const evaluation = evaluateMealDish(dish, currentFullness);
     const eatenFoods = [...dish];
     setDish([]);
@@ -66,6 +112,18 @@ export function FridgePanel({
 
   const zoneInfo = getFullnessZone(currentFullness);
 
+  const renderAddHere = (extraClass = '') => (
+    <div className={`add-here-slot ${extraClass}`.trim()}>
+      <span>+</span>
+      <small>Add here</small>
+    </div>
+  );
+
+  const snackCompartments = [
+    dishBySection.treats.filter((_, i) => i % 2 === 0),
+    dishBySection.treats.filter((_, i) => i % 2 === 1),
+  ];
+
   return (
     <section className="feature-page fridge-page">
       <div className="page-header-card teal-theme">
@@ -73,7 +131,9 @@ export function FridgePanel({
           <img src={assetUrl('/game-assets/icons/icon-fridge.png')} alt="" className="page-header-icon" />
           <div>
             <h2>🧊 My Healthy Refrigerator</h2>
-            <p>Pick 2 to 5 tasty foods onto your Meal Dish, check the Food Pyramid, and eat together!</p>
+            <p>
+              Pick 2 to 6 tasty foods onto your Malaysian Healthy Plate, add a drink, and eat together! Water does not count toward the 6.
+            </p>
           </div>
         </div>
         <button type="button" className="candy-btn back-room-btn" onClick={onGoHome}>
@@ -82,38 +142,52 @@ export function FridgePanel({
       </div>
 
       <div className="fridge-page-grid">
-        {/* Left Column: Food Pyramid Poster + Visual Meal Dish Plate */}
-        <div className="fridge-left-col">
-          <div className="kids-card pyramid-poster-card">
+        <div className="fridge-top-row">
+          <div className="kids-card pyramid-poster-card plate-guide-card">
             <div className="card-heading-row">
-              <h3>📐 Food Pyramid Guide</h3>
-              <button type="button" className="mini-candy-btn" onClick={() => setPyramidZoom(true)}>
+              <h3>📐 Healthy Eating Guides</h3>
+              <button type="button" className="mini-candy-btn" onClick={() => setGuideZoom(true)}>
                 🔍 Big View
               </button>
             </div>
-            <button
-              type="button"
-              className="pyramid-big-preview"
-              onClick={() => setPyramidZoom(true)}
-              title="Tap to zoom Food Pyramid"
-            >
-              <img src={assetUrl('/game-assets/references/Food_pyramid.jpeg')} alt="Food Pyramid Chart for Kids" />
-            </button>
+            <div className="guide-pair">
+              <button
+                type="button"
+                className="pyramid-big-preview"
+                onClick={() => setGuideZoom(true)}
+                title="Tap to zoom Food Pyramid"
+              >
+                <span className="guide-caption">Food Pyramid</span>
+                <img src={assetUrl(PYRAMID_GUIDE_SRC)} alt="Food Pyramid Chart for Kids" />
+              </button>
+              <button
+                type="button"
+                className="pyramid-big-preview"
+                onClick={() => setGuideZoom(true)}
+                title="Tap to zoom Malaysian Healthy Plate"
+              >
+                <span className="guide-caption">Malaysian Healthy Plate</span>
+                <img
+                  src={assetUrl(PLATE_GUIDE_SRC)}
+                  alt="Malaysian Healthy Plate for Kids"
+                />
+              </button>
+            </div>
             <div className="pyramid-live-badges">
-              <span className={`p-chip ${dishTierCounts.produce > 0 ? 'lit-green' : ''}`}>
-                🥦 Fruits & Veggies: {dishTierCounts.produce}
+              <span className={`p-chip ${dishBySection.produce.length > 0 ? 'lit-green' : ''}`}>
+                🥦 Fruits & Veggies: {dishBySection.produce.length}
               </span>
-              <span className={`p-chip ${dishTierCounts.grains > 0 ? 'lit-amber' : ''}`}>
-                🌾 Grains: {dishTierCounts.grains}
+              <span className={`p-chip ${dishBySection.grains.length > 0 ? 'lit-amber' : ''}`}>
+                🌾 Grains: {dishBySection.grains.length}
               </span>
-              <span className={`p-chip ${dishTierCounts.protein > 0 ? 'lit-orange' : ''}`}>
-                🍗 Protein: {dishTierCounts.protein}
+              <span className={`p-chip ${dishBySection.protein.length > 0 ? 'lit-orange' : ''}`}>
+                🍗 Protein: {dishBySection.protein.length}
               </span>
-              <span className={`p-chip ${dishTierCounts.dairy > 0 ? 'lit-blue' : ''}`}>
-                🥛 Dairy/Water: {dishTierCounts.dairy}
+              <span className={`p-chip ${dishBySection.water.length > 0 ? 'lit-blue' : ''}`}>
+                💧 Water/Drink: {dishBySection.water.length}
               </span>
-              <span className={`p-chip ${dishTierCounts.sugars > 0 ? 'lit-red' : ''}`}>
-                🍭 Sugars: {dishTierCounts.sugars}
+              <span className={`p-chip ${dishBySection.treats.length > 0 ? 'lit-red' : ''}`}>
+                🍪 Snacks: {dishBySection.treats.length}
               </span>
             </div>
           </div>
@@ -121,7 +195,7 @@ export function FridgePanel({
           <div className="kids-card meal-dish-card">
             <div className="card-heading-row">
               <div>
-                <h3>🍽️ My Meal Dish ({dish.length}/{MAX_DISH_ITEMS})</h3>
+                <h3>🍽️ My Meal Dish ({mealFoodCount}/{MAX_DISH_ITEMS})</h3>
                 <span className="dish-sub">
                   {currentFullness > 75
                     ? '⚠️ Tummy is in the Red Overfull Zone! Exercise soon!'
@@ -135,46 +209,124 @@ export function FridgePanel({
               )}
             </div>
 
-            <div className="visual-plate-ring">
-              <div className="dish-plate-slots">
-                {Array.from({ length: MAX_DISH_ITEMS }).map((_, idx) => {
-                  const item = dish[idx];
-                  return item ? (
-                    <button
-                      key={`${item.id}-${idx}`}
-                      type="button"
-                      className={`dish-slot filled rarity-${item.rarity}`}
-                      onClick={() => removeFromDish(idx)}
-                      title={`Tap to remove ${item.name}`}
+            <div className="visual-plate-ring meal-mock-board">
+              <div className={`water-bar ${sectionIsFull('water') ? 'is-full' : ''}`} data-plate-section="water">
+                <div className="water-glass" aria-hidden="true">
+                  <span className="water-glass-fill" />
+                </div>
+                <div className="water-bar-label">
+                  <span aria-hidden="true">💧</span>
+                  <strong>Water / Drink</strong>
+                </div>
+                <div className="water-bar-slot">
+                  <PackedFoodCluster
+                    items={dishBySection.water}
+                    shape="bar"
+                    inset={4}
+                    empty={renderAddHere('water-add')}
+                    onRemove={removeFromDish}
+                  />
+                </div>
+              </div>
+
+              <div className="meal-placemat">
+                <svg className="meal-utensil meal-fork" viewBox="0 0 48 120" aria-hidden="true">
+                  <rect x="8" y="8" width="6" height="38" rx="3" fill="#7dd3fc" />
+                  <rect x="21" y="8" width="6" height="38" rx="3" fill="#7dd3fc" />
+                  <rect x="34" y="8" width="6" height="38" rx="3" fill="#7dd3fc" />
+                  <path d="M10 44h28c0 14-8 18-14 18s-14-4-14-18z" fill="#38bdf8" />
+                  <rect x="18" y="60" width="12" height="50" rx="6" fill="#38bdf8" />
+                </svg>
+
+                <div className="meal-plate" aria-label="Meal plate with produce, grains, and protein sections">
+                  <div
+                    className={`plate-section plate-produce ${sectionIsFull('produce') ? 'is-full' : ''}`}
+                    data-plate-section="produce"
+                  >
+                    <PackedFoodCluster
+                      items={dishBySection.produce}
+                      shape="tall"
+                      empty={renderAddHere('plate-add')}
+                      onRemove={removeFromDish}
+                    />
+                  </div>
+                  <div className="meal-plate-right">
+                    <div
+                      className={`plate-section plate-grains ${sectionIsFull('grains') ? 'is-full' : ''}`}
+                      data-plate-section="grains"
                     >
-                      <img src={assetUrl(item.image)} alt={item.name} />
-                      <span className="slot-remove">✕</span>
-                      <span className="slot-caption">{item.name}</span>
-                    </button>
-                  ) : (
-                    <div key={idx} className="dish-slot empty">
-                      <span>+</span>
-                      <small>Spot {idx + 1}</small>
+                      <PackedFoodCluster
+                        items={dishBySection.grains}
+                        shape="wide"
+                        empty={renderAddHere('plate-add')}
+                        onRemove={removeFromDish}
+                      />
                     </div>
-                  );
-                })}
+                    <div
+                      className={`plate-section plate-protein ${sectionIsFull('protein') ? 'is-full' : ''}`}
+                      data-plate-section="protein"
+                    >
+                      <PackedFoodCluster
+                        items={dishBySection.protein}
+                        shape="wide"
+                        empty={renderAddHere('plate-add')}
+                        onRemove={removeFromDish}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <svg className="meal-utensil meal-spoon" viewBox="0 0 48 120" aria-hidden="true">
+                  <ellipse cx="24" cy="28" rx="16" ry="22" fill="#e0f2fe" stroke="#38bdf8" strokeWidth="4" />
+                  <rect x="18" y="48" width="12" height="62" rx="6" fill="#38bdf8" />
+                </svg>
+              </div>
+
+              <div className={`snack-tray ${sectionIsFull('treats') ? 'is-full' : ''}`} data-plate-section="treats">
+                <div className="snack-tray-copy">
+                  <div className="snack-toast-art" aria-hidden="true">
+                    <span className="snack-toast-slice back" />
+                    <span className="snack-toast-slice front" />
+                  </div>
+                  <strong>Snack Box</strong>
+                  <small>Choose snacks wisely!</small>
+                </div>
+                <div className="snack-bento">
+                  {snackCompartments.map((items, compartmentIdx) => (
+                    <div
+                      key={`snack-compartment-${compartmentIdx}`}
+                      className={`snack-compartment ${items.length >= 2 ? 'is-full' : ''}`}
+                    >
+                      <PackedFoodCluster
+                        items={items}
+                        shape="box"
+                        inset={4}
+                        empty={
+                          <div className="add-here-slot snack-add">
+                            <span>+</span>
+                          </div>
+                        }
+                        onRemove={removeFromDish}
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
 
             <button
               type="button"
-              className={`candy-btn eat-together-btn ${dish.length >= MIN_DISH_ITEMS ? 'green' : 'disabled'}`}
-              disabled={dish.length < MIN_DISH_ITEMS}
+              className={`candy-btn eat-together-btn ${mealFoodCount >= MIN_DISH_ITEMS ? 'green' : 'disabled'}`}
+              disabled={mealFoodCount < MIN_DISH_ITEMS}
               onClick={handleEatTogether}
             >
-              {dish.length < MIN_DISH_ITEMS
-                ? `🍽️ Add ${MIN_DISH_ITEMS - dish.length} more food${MIN_DISH_ITEMS - dish.length > 1 ? 's' : ''} to eat together!`
+              {mealFoodCount < MIN_DISH_ITEMS
+                ? `🍽️ Add ${MIN_DISH_ITEMS - mealFoodCount} more food${MIN_DISH_ITEMS - mealFoodCount > 1 ? 's' : ''} to eat together!`
                 : `🍴 Eat Meal Together & Rate Diet! (${previewEval ? `${previewEval.totalCalories} kcal` : ''})`}
             </button>
           </div>
         </div>
 
-        {/* Right Column: Open Refrigerator Shelves */}
         <div className="kids-card fridge-shelves-card">
           <div className="fridge-cat-tabs">
             {FOOD_CATEGORIES.map((cat) => (
@@ -193,14 +345,22 @@ export function FridgePanel({
 
           <div className="fridge-shelf-grid">
             {visibleFoods.map((food) => {
-              const dishFull = dish.length >= MAX_DISH_ITEMS;
+              const dishFull = countsTowardMealLimit(food) && mealFoodCount >= MAX_DISH_ITEMS;
+              const sectionFull = sectionIsFull(plateSectionForFood(food));
               const countInDish = dish.filter((d) => d.id === food.id).length;
               return (
                 <button
                   key={food.id}
                   type="button"
-                  disabled={dishFull}
-                  className={`fridge-food-btn rarity-${food.rarity}`}
+                  disabled={dishFull || sectionFull}
+                  className={`fridge-food-btn rarity-${food.rarity} ${sectionFull ? 'section-full' : ''}`}
+                  title={
+                    sectionFull
+                      ? 'This plate section is full'
+                      : dishFull
+                      ? 'Meal dish already has 6 foods'
+                      : undefined
+                  }
                   onClick={() => addToDish(food)}
                   onMouseEnter={(e) => setHovered({ food, x: e.clientX, y: e.clientY })}
                   onMouseMove={(e) => setHovered({ food, x: e.clientX, y: e.clientY })}
@@ -227,28 +387,33 @@ export function FridgePanel({
 
       <MinecraftTooltip food={hovered?.food ?? null} x={hovered?.x ?? 0} y={hovered?.y ?? 0} />
 
-      {/* Enlarged Food Pyramid Lightbox */}
-      {pyramidZoom && (
-        <div className="overlay-modal" onClick={() => setPyramidZoom(false)}>
+      {guideZoom && (
+        <div className="overlay-modal" onClick={() => setGuideZoom(false)}>
           <div className="pyramid-lightbox" onClick={(e) => e.stopPropagation()}>
             <div className="lightbox-top">
-              <h3>📐 Kids Food Pyramid Guide</h3>
-              <button type="button" className="close-pill" onClick={() => setPyramidZoom(false)}>
+              <h3>📐 Healthy Eating Guides</h3>
+              <button type="button" className="close-pill" onClick={() => setGuideZoom(false)}>
                 ✕ Close
               </button>
             </div>
             <div className="pyramid-lightbox-body">
-              <img src={assetUrl('/game-assets/references/Food_pyramid.jpeg')} alt="Food Pyramid Chart" />
+              <p className="lightbox-caption">Food Pyramid</p>
+              <img src={assetUrl(PYRAMID_GUIDE_SRC)} alt="Food Pyramid Chart" />
               <p className="lightbox-tip">
                 Eat MORE from the bottom green & yellow rows (Fruits, Vegetables, Whole Grains), moderate Protein &
                 Dairy, and the LEAST from the pink Sugars top!
+              </p>
+              <p className="lightbox-caption">Malaysian Healthy Plate</p>
+              <img src={assetUrl(PLATE_GUIDE_SRC)} alt="Malaysian Healthy Plate" />
+              <p className="lightbox-tip">
+                Fill ¼ plate with protein, ¼ with grains, and ½ with fruits & vegetables. Drink water with your meal,
+                and keep snacks small!
               </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* Diet Rating Report Card Modal */}
       {lastReport && (
         <div className="overlay-modal" onClick={() => setLastReport(null)}>
           <div className="diet-report-card" onClick={(e) => e.stopPropagation()}>

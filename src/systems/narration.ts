@@ -26,7 +26,7 @@ export const NARRATION_SCRIPTS: Record<NarrationLineId, string> = {
   room_welcome:
     'Welcome to your cozy room! Keep your fullness bar in the green zone, protect your hearts, and earn shiny coins!',
   fridge_guide:
-    'Check the Food Pyramid! Pick foods from different healthy groups onto your meal dish, then eat them all together!',
+    'Check the Food Pyramid and Malaysian Healthy Plate! Fill protein, grains, and fruits & veggies, add a drink, then eat them all together!',
   diet_super:
     'Five stars! That was a super balanced Food Pyramid meal! Your hearts grew stronger and you earned bonus coins!',
   diet_good:
